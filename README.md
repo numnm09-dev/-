@@ -26,3 +26,8 @@ export OPENAI_API_KEY=مفتاحك && python3 scripts/generate_audio.py --provid
 export ELEVENLABS_API_KEY=... ELEVENLABS_VOICE_ID=... && python3 scripts/generate_audio.py --provider elevenlabs
 ```
 تُحفظ الملفات في `audio/<id>.mp3` وتُشغَّل تلقائيًا بزر 🎭. المشاعر والضحك تعتمد على الخدمة ولا تُضمن في كل كلمة. 4000 ملف حجمها كبير، فتأكد من حدود GitHub (يُفضّل أقل من 1 جيجابايت).
+
+## التوليد التلقائي بدون جهازك (GitHub Actions)
+1. في المستودع: Settings ثم Secrets and variables ثم Actions، وأضف `OPENAI_API_KEY` (للصوت) و`ANTHROPIC_API_KEY` (للكلمات).
+2. تبويب Actions ثم Generate content ثم Run workflow.
+3. نفّذ بالترتيب: `words` ثم `enrich` ثم `audio`. الصوت 300 ملف في كل تشغيل، فكرر التشغيل حتى يكتمل المجلد `audio/`. كل تشغيل يكمل من حيث توقف.
