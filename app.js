@@ -1,9 +1,9 @@
 const $ = id => document.getElementById(id);
 
 let W = [];
-let players = ['جهاد', 'عبدالله'];
+let players = [];
 let scores = {};
-let current = 'جهاد';
+let current = '';
 let activeDay = 1;
 let quiz = [];
 let qi = 0;
@@ -18,29 +18,20 @@ let roomListener = null;
 let remotePlayers = {};
 let sessionSaved = false;
 let uid = localStorage.getItem('vocab-player-uid') || '';
-// Room challenges use a restricted exam UI. This is client-side deterrence,
-// not a substitute for server-authoritative grading.
-let examMode = false;
-let examDisqualified = false;
-let examViolationReason = '';
-let examStartedAt = 0;
-let examStateKey = '';
-let examExitKey = '';
-let examListenersInstalled = false;
-let examExitAttemptPending = false;
-let roomExamCompleted = false;
+let soundEnabled = true;
+let audioContext = null;
 
 try {
-  const saved = JSON.parse(localStorage.getItem('vocab-game-v1') || '{}');
-  players = Array.isArray(saved.players) && saved.players.length ? saved.players : players;
+  const saved = JSON.parse(localStorage.getItem('vocab-game-v2') || '{}');
+  players = Array.isArray(saved.players) ? saved.players : players;
   scores = saved.scores && typeof saved.scores === 'object' ? saved.scores : {};
-  current = players.includes(saved.current) ? saved.current : players[0];
+  current = players.includes(saved.current) ? saved.current : (players[0] || '');
   roomCode = saved.roomCode || new URLSearchParams(location.search).get('room') || '';
 } catch (error) {
   console.warn('تعذر قراءة التقدم المحلي السابق:', error);
 }
 
-const save = () => localStorage.setItem('vocab-game-v1', JSON.stringify({
+const save = () => localStorage.setItem('vocab-game-v2', JSON.stringify({
   players, scores, current, roomCode
 }));
 
@@ -58,7 +49,7 @@ function shuffle(items) {
 }
 
 function tts(text, language) {
-  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted) || !('speechSynthesis' in window) || !text) return;
+  if (!('speechSynthesis' in window) || !text) return;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = language;
@@ -71,13 +62,11 @@ function tts(text, language) {
 }
 
 function say(id) {
-  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted)) return;
   const word = W.find(item => item.id === id);
   if (word) tts(word.en, 'en-US');
 }
 
 function speakAll(id) {
-  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted)) return;
   const word = W.find(item => item.id === id);
   if (!word || !('speechSynthesis' in window)) return;
   const sequence = [
@@ -85,7 +74,7 @@ function speakAll(id) {
     [word.ar, 'ar-EG'],
     [word.ex, 'en-US'],
     [word.ex_ar || '', 'ar-EG'],
-    [word.explain_ar || '', 'ar-EG']
+    [friendlyExplanation(word), 'ar-EG']
   ].filter(([text]) => text);
   window.speechSynthesis.cancel();
   let index = 0;
@@ -99,6 +88,24 @@ function speakAll(id) {
     window.speechSynthesis.speak(utterance);
   };
   playNext();
+}
+
+function friendlyExplanation(word) {
+  const original = String(word.explain_ar || '').trim();
+  const genericTail = 'دي كلمة بنستخدمها وإحنا بنتكلم عن الموضوع ده في الحياة اليومية.';
+  if (original && !original.includes(genericTail)) return original;
+  const type = ({
+    n: 'اسم بنستخدمه للإشارة إلى شخص أو شيء أو فكرة',
+    v: 'فعل يعبّر عن عمل أو حدث',
+    adj: 'صفة بتوصف شخصًا أو شيئًا',
+    adv: 'كلمة بتوضح طريقة حدوث الفعل أو وقته أو مكانه',
+    pron: 'ضمير بيحل محل الاسم',
+    prep: 'حرف جر بيوضح العلاقة بين الكلمات',
+    conj: 'أداة ربط بتوصل بين الكلمات أو الجمل'
+  })[String(word.pos || '').toLowerCase()] || 'كلمة لها استخدام في الكلام اليومي';
+  const topic = word.topic_ar || word.topic || 'المواقف اليومية';
+  const example = word.ex_ar ? `\n\nفي المثال: «${word.ex_ar}» هتشوف استخدامها داخل جملة كاملة.` : '';
+  return `كلمة ${word.en} معناها «${word.ar}». هي ${type}، وهنقابلها كثير وإحنا بنتكلم عن ${topic}. حاول تربط معناها بالموقف الموجود في المثال عشان تفتكرها بسهولة.${example}`;
 }
 
 function localMe() {
@@ -123,6 +130,7 @@ function syncPlayers() {
   $('player').innerHTML = players.map(name =>
     `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`
   ).join('');
+  $('player').value = current;
   stats();
 }
 
@@ -130,13 +138,96 @@ function leader() {
   return allScoreRows().sort((a, b) => b.points - a.points)[0]?.name || '';
 }
 
+const SECTION_NAMES = [
+    'بداية الحكاية',
+    'كنز المفردات',
+    'خطوة للأمام',
+    'عالم المعرفة',
+    'أبطال اللغة',
+    'مغامرة جديدة',
+    'طريق التميز',
+    'نجوم الإنجليزية',
+    'تحدي العباقرة',
+    'قمة المستوى',
+    'سر الكلمات',
+    'رحلة المحترفين',
+    'عقول لامعة',
+    'مملكة المعاني',
+    'فرسان اللغة',
+    'سباق المعرفة',
+    'مفاتيح النجاح',
+    'أصدقاء الإنجليزية',
+    'طاقة الأبطال',
+    'مغامرة القمة',
+    'كنز التعبيرات',
+    'عالم المحادثة',
+    'مهارة وثقة',
+    'تحدي النجوم',
+    'بوابة التفوق',
+    'قوة المفردات',
+    'رحلة الإتقان',
+    'أبطال اليوم',
+    'مستوى جديد',
+    'طريق البطولة',
+    'لغة بلا حدود',
+    'صناع النجاح',
+    'ذكاء الكلمات',
+    'مغامرة الألفاظ',
+    'نخبة المتعلمين',
+    'سباق الطلاقة',
+    'مفردات ذهبية',
+    'محطة التميز',
+    'تحدي العقول',
+    'قمة الأبطال',
+    'أسرار الإنجليزية',
+    'رحلة الثقة',
+    'مفاتيح الطلاقة',
+    'أصدقاء الكلمات',
+    'مستوى المحترفين',
+    'عالم التحديات',
+    'فرسان المفردات',
+    'طريق الإبداع',
+    'مغامرة النخبة',
+    'أبطال المعاني',
+    'قوة التعبير',
+    'تحدي الطلاقة',
+    'رحلة الألف كلمة',
+    'نجوم المستقبل',
+    'مملكة الإنجليزية',
+    'سباق الأبطال',
+    'كنز المعرفة',
+    'مستوى الأساطير',
+    'بوابة الاحتراف',
+    'أبطال بلا حدود',
+    'قمة المفردات',
+    'مغامرة النجاح',
+    'عالم الإتقان',
+    'تحدي القمة',
+    'نجوم اللغة',
+    'طريق الأساطير',
+    'مفاتيح العالم',
+    'فرسان الطلاقة',
+    'المرحلة الذهبية',
+    'أبطال English Champions',
+    'الختام الكبير',
+    'أسطورة المفردات',
+    'قمة الأبطال الكبرى',
+    'الإنجاز العظيم',
+    'أسطورة الأبطال'
+];
+
+function prizeForSection(number) {
+  if (number % 10 !== 0) return null;
+  const prizes = [
+    { icon: '🍫', name: 'تحدي الشوكولاتة الرمزي' },
+    { icon: '🧃', name: 'تحدي العصير الرمزي' },
+    { icon: '📱', name: 'تحدي كارت الشحن الرمزي' }
+  ];
+  return prizes[(number / 10 - 1) % prizes.length];
+}
+
 function sectionTitle(number) {
-  if (number === 1) return 'يوم جهاد';
-  if (number === 2) return 'يوم عبدالله';
-  if (number === 3) return leader() ? `يوم ${leader()}` : 'يوم بطل التحدي';
-  if (number === 5) return 'كأس الشوكولاتة الرمزي 🍫';
-  if (number === 10) return 'كأس كارت الأبطال الرمزي 📱';
-  return W.find(word => word.section === number)?.section_name || `مغامرة الكلمات ${number} 🌈`;
+  return SECTION_NAMES[number - 1] || `مغامرة الأبطال ${number}`;
 }
 
 function dayWords(number) {
@@ -144,14 +235,6 @@ function dayWords(number) {
 }
 
 function show(name) {
-  if (roomRef && !roomExamCompleted && ['lesson', 'list'].includes(name)) {
-    $('connectionStatus').textContent = 'الغرفة في وضع الامتحان: الشرح وقائمة الكلمات غير متاحين حتى تسليم المحاولة.';
-    return;
-  }
-  if (examMode && !sessionSaved && name !== 'study') {
-    disqualifyExam('محاولة مغادرة شاشة الامتحان');
-    return;
-  }
   mode = name;
   const ids = {
     days: 'days',
@@ -177,9 +260,8 @@ function renderDays() {
     const number = index + 1;
     const done = (localMe().days || []).includes(number);
     const count = dayWords(number).length;
-    const prize = number === 5
-      ? '<div class="prize">🍫 شارة كأس الشوكولاتة</div>'
-      : number === 10 ? '<div class="prize">📱 شارة كارت الأبطال</div>' : '';
+    const prizeInfo = prizeForSection(number);
+    const prize = prizeInfo ? `<div class="prize">🎁 بعد هذا القسم: ${prizeInfo.icon} ${esc(prizeInfo.name)}</div>` : '';
     return `<article class="box day-card">
       <div class="pill">القسم ${number} · ${count} كلمة</div>
       <h3>${esc(sectionTitle(number))}</h3>
@@ -195,10 +277,6 @@ function renderDays() {
 }
 
 function startLesson(number) {
-  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted)) {
-    $('connectionStatus').textContent = 'الشرح غير متاح أثناء وجودك في غرفة الامتحان.';
-    return;
-  }
   activeDay = number;
   const list = dayWords(number);
   show('lesson');
@@ -208,7 +286,7 @@ function startLesson(number) {
     <p class="note">اقرأ الكلمة ومعناها والشرح والمثال. استخدم أزرار الصوت للاستماع.</p>
     <div class="lesson-list">${list.map((word, index) => `<article class="word-card">
       <div class="wordrow"><b>${index + 1}. ${esc(word.en)}</b><span>${esc(word.ar)}</span></div>
-      <p class="tip">${esc(word.explain_ar || '')}</p>
+      <p class="tip">${esc(friendlyExplanation(word))}</p>
       <p class="ex">${esc(word.ex || '')}</p>
       <p class="exar">${esc(word.ex_ar || '')}</p>
       <div class="row">
@@ -223,137 +301,16 @@ function startLesson(number) {
   </div>`;
 }
 
-function examKeyFor(number) {
-  return roomCode ? `vocab-exam-${roomCode}-${uid || 'guest'}` : '';
-}
-
-function beginRoomExam(number) {
-  examMode = Boolean(roomRef && uid);
-  examDisqualified = false;
-  examViolationReason = '';
-  examStartedAt = Date.now();
-  examStateKey = examMode ? examKeyFor(number) : '';
-  examExitKey = examStateKey ? `${examStateKey}-exit` : '';
-
-  if (!examMode) return true;
-  roomExamCompleted = false;
-  try {
-    const previous = JSON.parse(localStorage.getItem(examStateKey) || 'null');
-    if (previous && previous.status === 'submitted') {
-      $('connectionStatus').textContent = 'هذه المحاولة اكتملت بالفعل على هذا الجهاز ولا يمكن إعادتها.';
-      return false;
-    }
-    if (previous && ['in_progress', 'disqualified'].includes(previous.status)) {
-      $('connectionStatus').textContent = 'توجد محاولة امتحان سابقة غير مكتملة. استعدناها كحالة مقفلة؛ لن تبدأ محاولة جديدة.';
-      examDisqualified = true;
-      examViolationReason = 'محاولة سابقة غير مكتملة أو مغادرة غير مكتملة';
-      activeDay = Number(previous.day) || number;
-    }
-    if (examExitKey && localStorage.getItem(examExitKey) === '1') {
-      examDisqualified = true;
-      examViolationReason = 'تم رصد محاولة مغادرة الصفحة أثناء الامتحان';
-      localStorage.removeItem(examExitKey);
-    }
-    localStorage.setItem(examStateKey, JSON.stringify({
-      status: 'in_progress', roomCode, uid, day: number, startedAt: examStartedAt,
-      disqualified: examDisqualified, violation: examViolationReason
-    }));
-  } catch (error) {
-    console.warn('تعذر حفظ حالة الامتحان محليًا:', error);
-  }
-  installExamGuards();
-  return true;
-}
-
-function persistExamState(status = 'in_progress') {
-  if (!examMode || !examStateKey) return;
-  try {
-    localStorage.setItem(examStateKey, JSON.stringify({
-      status, roomCode, uid, day: activeDay, startedAt: examStartedAt,
-      updatedAt: Date.now(), disqualified: examDisqualified,
-      violation: examViolationReason, question: qi, correct: examDisqualified ? 0 : correct
-    }));
-  } catch (error) {
-    console.warn('تعذر حفظ حالة الامتحان:', error);
-  }
-}
-
-function disqualifyExam(reason) {
-  if (!examMode || sessionSaved || examDisqualified) return;
-  examDisqualified = true;
-  examViolationReason = reason || 'مخالفة قواعد الامتحان';
-  correct = 0;
-  persistExamState('disqualified');
-  if (mode === 'study' && quiz.length) finishDay();
-}
-
-function installExamGuards() {
-  if (examListenersInstalled) return;
-  examListenersInstalled = true;
-  const style = document.createElement('style');
-  style.id = 'secure-exam-style';
-  style.textContent = `body.exam-active #study, body.exam-active #study * { -webkit-user-select:none !important; user-select:none !important; } body.exam-active #study input, body.exam-active #study textarea { user-select:text !important; }`;
-  document.head.appendChild(style);
-
-  document.addEventListener('copy', event => {
-    if (examMode && !sessionSaved && mode === 'study') {
-      event.preventDefault();
-      disqualifyExam('محاولة نسخ محتوى الامتحان');
-    }
-  }, true);
-  document.addEventListener('contextmenu', event => {
-    if (examMode && !sessionSaved && mode === 'study') event.preventDefault();
-  }, true);
-  document.addEventListener('keydown', event => {
-    if (examMode && !sessionSaved && mode === 'study' &&
-        (event.ctrlKey || event.metaKey) && ['c', 'x'].includes(event.key.toLowerCase())) {
-      event.preventDefault();
-      disqualifyExam('محاولة استخدام اختصار النسخ أو القص أثناء الامتحان');
-    }
-  }, true);
-  window.addEventListener('beforeunload', event => {
-    if (examMode && !sessionSaved && mode === 'study') {
-      try { localStorage.setItem(examExitKey, '1'); examExitAttemptPending = true; } catch (_) {}
-      event.preventDefault();
-      event.returnValue = '';
-    }
-  });
-  history.pushState({ secureExam: true }, '', location.href);
-  window.addEventListener('popstate', () => {
-    if (examMode && !sessionSaved && mode === 'study') {
-      history.pushState({ secureExam: true }, '', location.href);
-      disqualifyExam('محاولة الرجوع للخلف أثناء الامتحان');
-    }
-  });
-  window.addEventListener('focus', () => {
-    // If the browser's leave-page confirmation was cancelled, clear the marker.
-    if (examExitAttemptPending && examExitKey) {
-      try { localStorage.removeItem(examExitKey); } catch (_) {}
-      examExitAttemptPending = false;
-    }
-  });
-  document.body.classList.add('exam-active');
-}
-
 function startDay(number) {
   activeDay = number;
-  if (roomRef && !beginRoomExam(number)) return;
-  if (!roomRef) {
-    examMode = false;
-    examDisqualified = false;
-    examViolationReason = '';
-    document.body.classList.remove('exam-active');
-  }
-  quiz = shuffle(dayWords(activeDay));
+  quiz = shuffle(dayWords(number));
   qi = 0;
   correct = 0;
   answered = false;
   sessionSaved = false;
-  persistExamState();
   publishLive(true);
   show('study');
-  if (examDisqualified) finishDay();
-  else renderQuestion();
+  renderQuestion();
 }
 
 function renderQuestion() {
@@ -372,13 +329,12 @@ function renderQuestion() {
     </div>
     <div class="progress"><span style="width:${qi / Math.max(quiz.length, 1) * 100}%"></span></div>
     <div class="question">${esc(word.en)}</div>
-    ${examMode ? '<p class="note" style="text-align:center">🔒 وضع الامتحان: النطق والشرح والنسخ معطّلة.</p>' : `<div class="row"><button onclick="say('${esc(word.id)}')">🔊 اسمع الكلمة</button><button onclick="speakAll('${esc(word.id)}')">🎭 اسمع الشرح</button></div>`}
     <p style="text-align:center">اختار المعنى الصحيح:</p>
     <div class="answers">${options.map(option => `<button data-id="${esc(option.id)}" onclick="answer('${esc(word.id)}','${esc(option.id)}',this)">${esc(option.ar)}</button>`).join('')}</div>
     <p id="feedback" class="note" style="text-align:center;min-height:24px"></p>
     <div class="row">
       <button id="next" class="p" disabled onclick="nextQuestion()">السؤال التالي ←</button>
-      ${examMode ? '<span class="note">لا تغلق الصفحة حتى تسليم الامتحان</span>' : `<button onclick="show('days')">خروج للأقسام</button>`}
+      <button onclick="show('days')">خروج للأقسام</button>
     </div>
   </div>`;
 }
@@ -397,11 +353,10 @@ function answer(correctId, chosenId, button) {
     $('feedback').textContent = 'إجابة صحيحة! أحسنت 🌟';
   } else {
     const correctWord = W.find(word => word.id === correctId);
-    $('feedback').textContent = examMode ? 'إجابة غير صحيحة.' : `المعنى الصحيح: ${correctWord?.ar || ''}`;
+    $('feedback').textContent = `المعنى الصحيح: ${correctWord?.ar || ''}`;
     button.classList.add('wrong');
   }
   $('next').disabled = false;
-  persistExamState();
   stats();
   publishLive(false);
 }
@@ -413,39 +368,83 @@ function nextQuestion() {
   renderQuestion();
 }
 
+function playOriginalTune(kind) {
+  if (!soundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    audioContext = audioContext || new AudioCtx();
+    if (audioContext.state === 'suspended') audioContext.resume();
+    const happy = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+    const comic = [392, 349.23, 311.13, 261.63, 349.23];
+    const gentle = [440, 392, 349.23, 392];
+    const notes = kind === 'perfect' ? happy : kind === 'comic' ? comic : gentle;
+    const startAt = audioContext.currentTime + 0.04;
+    notes.forEach((frequency, index) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      oscillator.type = kind === 'perfect' ? 'triangle' : 'sine';
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, startAt + index * 0.19);
+      gain.gain.exponentialRampToValueAtTime(0.12, startAt + index * 0.19 + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + index * 0.19 + 0.17);
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+      oscillator.start(startAt + index * 0.19);
+      oscillator.stop(startAt + index * 0.19 + 0.18);
+    });
+  } catch (error) {
+    console.warn('تعذر تشغيل المؤثر الصوتي:', error);
+  }
+}
+
+function replayCelebration() {
+  const kind = correct === 20 ? 'perfect' : correct === 0 ? 'gentle' : 'comic';
+  playOriginalTune(kind);
+  if (correct === 20) tts(`مبروك يا ${current}! جبت الدرجة النهائية عشرين من عشرين.`, 'ar-EG');
+  else if (correct === 0) tts(`ولا يهمك يا ${current}، المحاولة القادمة أفضل.`, 'ar-EG');
+  else tts(`أحسنت يا ${current}، نتيجتك ${correct} من عشرين. حاول تكسر رقمك المرة القادمة.`, 'ar-EG');
+}
+
 function finishDay() {
-  if (sessionSaved) return;
   const me = localMe();
-  const finalCorrect = examDisqualified ? 0 : correct;
-  me.correct += finalCorrect;
-  me.points += finalCorrect;
+  me.correct += correct;
+  me.points += correct;
   if (!me.days.includes(activeDay)) me.days.push(activeDay);
   save();
   sessionSaved = true;
-  if (examMode) {
-    persistExamState('submitted');
-    roomExamCompleted = true;
-  }
   stats();
   publishLive(false);
-  const reward = activeDay === 5
-    ? '🍫 حصلت على شارة كأس الشوكولاتة!'
-    : activeDay === 10 ? '📱 حصلت على شارة كارت الأبطال!' : '';
-  $('study').innerHTML = `<div class="box cardx">
-    <div class="winner">${correct >= 16 ? '🏆 أداء بطل!' : correct >= 10 ? '👏 شغل جميل!' : '💪 كمل تدريب وهتتحسن!'}</div>
-    <h2>${esc(current)} خلص ${esc(sectionTitle(activeDay))}</h2>
-    <div class="question">${finalCorrect} / ${quiz.length}</div>
-    <p>${examDisqualified ? `تم اعتماد صفر بسبب مخالفة: ${esc(examViolationReason)}.` : `جمعت ${finalCorrect} نقطة جديدة.`}</p>
-    <p class="prize">${examDisqualified ? 'تم إغلاق محاولة الامتحان.' : reward}</p>
-    <button class="p" onclick="leaveFinishedExam()">الرجوع للأقسام</button>
-    ${examMode ? '' : `<button onclick="startDay(${activeDay})">إعادة التحدي</button>`}
+  const prizeInfo = prizeForSection(activeDay);
+  const prize = prizeInfo
+    ? `<div class="prize-banner"><b>🎁 وصلت لتحدي المكافأة!</b><br>${prizeInfo.icon} ${esc(prizeInfo.name)} — شارة رمزية داخل المنصة فقط.</div>`
+    : '';
+  const perfect = correct === 20;
+  const heading = perfect ? '🏆 مبرووووك يا بطل!' : correct === 0 ? '💪 بداية جديدة!' : '😄 أوووه! فاتتك كام نقطة';
+  const message = perfect
+    ? `يا ${current}، جبت الدرجة النهائية! تستحق الاحتفال.`
+    : correct === 0 ? 'ولا يهمك، راجع الشرح وجرب مرة تانية.' : 'مفيش خاسر هنا؛ دي فرصة تكسر نتيجتك المرة الجاية!';
+  $('study').innerHTML = `<div class="celebration">
+    <div class="winner">${heading}</div>
+    <div class="score-final">${correct} / ${quiz.length}</div>
+    <h2>${esc(current)} — ${esc(sectionTitle(activeDay))}</h2>
+    <p>${esc(message)}</p>
+    <p>جمعت ${correct} نقطة جديدة.</p>
+    ${prize}
+    <div class="celebrate-actions">
+      <button class="p" onclick="replayCelebration()">🔊 إعادة التهنئة والمؤثر</button>
+      <button onclick="toggleCelebrationSound(this)">${soundEnabled ? '🔇 كتم الصوت' : '🔊 تشغيل الصوت'}</button>
+      <button onclick="show('days')">الرجوع للأقسام</button>
+    </div>
   </div>`;
+  replayCelebration();
 }
 
-function leaveFinishedExam() {
-  examMode = false;
-  document.body.classList.remove('exam-active');
-  show('days');
+function toggleCelebrationSound(button) {
+  soundEnabled = !soundEnabled;
+  if (!soundEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+  button.textContent = soundEnabled ? '🔇 كتم الصوت' : '🔊 تشغيل الصوت';
+  if (soundEnabled) replayCelebration();
 }
 
 function allScoreRows() {
@@ -510,7 +509,7 @@ function renderList() {
     <div class="wordrow"><b>${esc(word.en)}</b><span>${esc(word.ar)}</span></div>
     <p class="ex">${esc(word.ex || '')}</p>
     <p class="exar">${esc(word.ex_ar || '')}</p>
-    <p class="tip">${esc(word.explain_ar || '')}</p>
+    <p class="tip">${esc(friendlyExplanation(word))}</p>
     <div class="row">
       <button onclick="say('${esc(word.id)}')">🔊 نطق</button>
       <button onclick="speakAll('${esc(word.id)}')">🎭 شرح بالصوت</button>
@@ -582,11 +581,6 @@ async function connectRoom(code) {
 
     if (roomRef && roomListener) roomRef.off('value', roomListener);
     roomCode = normalized;
-    roomExamCompleted = false;
-    try {
-      const priorExam = JSON.parse(localStorage.getItem(examKeyFor(1)) || 'null');
-      roomExamCompleted = Boolean(priorExam && priorExam.status === 'submitted');
-    } catch (_) {}
     roomRef = db.ref(`rooms/${roomCode}/players`);
     remotePlayers = {};
 
@@ -604,9 +598,7 @@ async function connectRoom(code) {
     });
 
     $('roomCode').value = roomCode;
-    $('connectionStatus').textContent = '🟢 تم الاتصال وحفظ سجل اللاعب. الغرفة تعمل بوضع الامتحان عند بدء التحدي.';
-    if (mode === 'study' && !sessionSaved) startDay(activeDay);
-    else if (mode === 'lesson' || mode === 'list') show('days');
+    $('connectionStatus').textContent = '🟢 تم الاتصال وحفظ سجل اللاعب. النتائج ستتحدث لحظيًا.';
     save();
     renderLive();
   } catch (error) {
@@ -619,6 +611,27 @@ async function connectRoom(code) {
     renderLive();
   }
 }
+
+function enterWithName(rawName) {
+  const name = String(rawName || '').trim().replace(/\s+/g, ' ').slice(0, 32);
+  if (name.length < 2) {
+    $('entryError').textContent = 'اكتب اسمًا من حرفين على الأقل.';
+    return;
+  }
+  if (!players.includes(name)) players.push(name);
+  current = name;
+  save();
+  $('entryError').textContent = '';
+  $('entryGate').hidden = true;
+  $('appMain').hidden = false;
+  syncPlayers();
+  show('days');
+}
+
+$('enterApp').onclick = () => enterWithName($('entryName').value);
+$('entryName').addEventListener('keydown', event => {
+  if (event.key === 'Enter') enterWithName($('entryName').value);
+});
 
 $('player').onchange = event => {
   current = event.target.value;
@@ -686,10 +699,18 @@ fetch('words.json')
       throw new Error('ترتيب الأقسام في ملف الكلمات غير صحيح.');
     }
     W = words;
-    syncPlayers();
-    show('days');
-    renderLive();
-    if (roomCode) connectRoom(roomCode);
+    if (current && players.includes(current)) {
+      $('entryGate').hidden = true;
+      $('appMain').hidden = false;
+      syncPlayers();
+      show('days');
+      renderLive();
+      if (roomCode) connectRoom(roomCode);
+    } else {
+      $('entryGate').hidden = false;
+      $('appMain').hidden = true;
+      $('entryName').focus();
+    }
   })
   .catch(error => {
     console.error('تعذر تحميل الكلمات:', error);

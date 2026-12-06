@@ -3,16 +3,28 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#6658df">
-<title>1500 كلمة — مدرسة الأبطال</title>
+<meta name="description" content="منصة English Champions لتعلم 1500 كلمة إنجليزية والتنافس في تحديات ممتعة.">
+<title>English Champions — مدرسة الأبطال</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header><h1>🏆 1500 كلمة — مدرسة الأبطال</h1><button id="th" aria-label="تغيير المظهر">🌓</button></header>
-<main>
+<header><h1>🏆 English Champions</h1><button id="th" aria-label="تغيير المظهر">🌓</button></header>
+<section id="entryGate" class="entry-wrap">
+  <div class="box entry-card">
+    <div class="entry-mark">🏆</div>
+    <h2>أهلاً بك في مدرسة الأبطال</h2>
+    <p>اكتب الاسم الذي سيظهر لأصدقائك في الغرف والنتائج.</p>
+    <label for="entryName">اسم اللاعب</label>
+    <input id="entryName" maxlength="32" autocomplete="nickname" placeholder="اكتب اسمك هنا">
+    <button id="enterApp" class="p">إضافة الاسم والدخول ←</button>
+    <p id="entryError" class="entry-error" role="alert"></p>
+  </div>
+</section>
+<main id="appMain" hidden>
 <div class="hero box"><h2>الصبح نتعلّم… وبالليل نلعب! 🌞🌙</h2><p>كل قسم فيه 20 كلمة. اقرأ المعنى والشرح والمثال الصبح، وارجع بالليل اختبر نفسك وشوف ترتيب الأبطال لحظة بلحظة.</p></div>
 <div class="box playerbar">
-<label for="player">اسم اللاعب</label><select id="player"><option>جهاد</option><option>عبدالله</option></select>
-<input id="newPlayer" placeholder="اسم لاعب جديد"><button id="addPlayer">+ إضافة لاعب</button>
+<label for="player">اسم اللاعب</label><select id="player" aria-label="اللاعب الحالي"></select>
+<input id="newPlayer" maxlength="32" placeholder="اسم لاعب آخر على هذا الجهاز"><button id="addPlayer">+ إضافة اسم</button>
 </div>
 <div class="box roombar">
 <div><b>🌐 غرفة المنافسة المباشرة</b><p class="note">اعمل غرفة وابعث كودها لصاحبك عشان تشوفوا النتائج على الجهازين.</p></div>
