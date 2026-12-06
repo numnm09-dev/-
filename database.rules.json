@@ -10,6 +10,13 @@
           }
         }
       }
+    },
+    "meta": {
+      "resetVersion": {
+        ".read": true,
+        ".write": false,
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0"
+      }
     }
   }
 }

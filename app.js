@@ -572,9 +572,11 @@ async function connectRoom(code) {
   }
 
   $('connectionStatus').textContent = '⏳ جاري الاتصال بالغرفة والتحقق من الحفظ...';
+  const epoch = resetEpoch;
   try {
     if (!window.firebase?.apps?.length) firebase.initializeApp(window.firebaseConfig);
     const credential = await firebase.auth().signInAnonymously();
+    if (epoch !== resetEpoch) return; // central reset happened while connecting
     uid = credential.user.uid;
     localStorage.setItem('vocab-player-uid', uid);
     db = firebase.database();
@@ -586,6 +588,7 @@ async function connectRoom(code) {
 
     // Register this device's player first; room reads are allowed only after this record exists.
     await roomRef.child(uid).update(livePayload(true));
+    if (epoch !== resetEpoch) return;
 
     roomListener = snapshot => {
       remotePlayers = snapshot.val() || {};
@@ -611,6 +614,96 @@ async function connectRoom(code) {
     renderLive();
   }
 }
+
+
+/* ==========================================================================
+   Central reset (admin-triggered).
+   - Admin raises the number at  meta/resetVersion  (Firebase Console or tools/admin-reset.js).
+   - Clients can only READ it (see database.rules.json); nobody can write it from the site.
+   - A device compares it with the number saved locally and, if the central one is newer,
+     clears ONLY this game's localStorage keys. It never deletes Firebase data or accounts.
+   ========================================================================== */
+const RESET_VERSION_KEY = 'vocab-reset-version';
+const GAME_STORAGE_KEYS = ['vocab-game-v1', 'vocab-game-v2', 'vocab-player-uid'];
+const DEFAULT_CONNECTION_TEXT = $('connectionStatus').textContent;
+let resetEpoch = 0;
+let resetCheckRunning = false;
+
+function hasLocalGameData() {
+  try { return GAME_STORAGE_KEYS.some(key => localStorage.getItem(key) !== null); }
+  catch { return false; }
+}
+
+function showResetNotice(text) {
+  $('resetNoticeText').textContent = text;
+  $('resetNotice').hidden = false;
+}
+
+function applyCentralReset() {
+  resetEpoch++;
+  if (roomRef && roomListener) { try { roomRef.off('value', roomListener); } catch {} }
+  roomRef = null; roomListener = null; remotePlayers = {};
+  GAME_STORAGE_KEYS.forEach(key => { try { localStorage.removeItem(key); } catch {} });
+  players = []; scores = {}; current = ''; roomCode = ''; uid = '';
+  quiz = []; qi = 0; correct = 0; answered = false; sessionSaved = false; activeDay = 1;
+  // Local sign-out only: the anonymous account is NOT deleted, this device just gets a fresh one next time.
+  try { if (window.firebase?.apps?.length) firebase.auth().signOut().catch(() => {}); } catch {}
+  try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch {}
+  try {
+    const url = new URL(location.href);
+    if (url.searchParams.has('room')) { url.searchParams.delete('room'); history.replaceState(null, '', url); }
+  } catch {}
+  $('roomCode').value = '';
+  $('connectionStatus').textContent = DEFAULT_CONNECTION_TEXT;
+  renderLive();
+  $('appMain').hidden = true;
+  $('entryGate').hidden = false;
+  $('entryName').value = '';
+  $('entryError').textContent = '';
+}
+
+function checkCentralReset() {
+  if (resetCheckRunning || !configured() || !window.firebase) return Promise.resolve();
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(window.firebaseConfig);
+  } catch (error) {
+    console.warn('تعذر تهيئة Firebase لفحص إعادة الضبط:', error);
+    return Promise.resolve();
+  }
+  resetCheckRunning = true;
+  const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 8000));
+  return Promise.race([firebase.database().ref('meta/resetVersion').once('value'), timeout])
+    .then(snapshot => {
+      const remote = Math.floor(Number(snapshot.val()));
+      if (!Number.isFinite(remote) || remote < 0) return;
+      const stored = Math.floor(Number(localStorage.getItem(RESET_VERSION_KEY))) || 0;
+      if (remote <= stored) return;
+      const hadData = hasLocalGameData();
+      localStorage.setItem(RESET_VERSION_KEY, String(remote)); // saved first => never repeats
+      if (hadData) {
+        applyCentralReset();
+        showResetNotice('🔄 أصدرت الإدارة إعادة ضبط جديدة. تم مسح بيانات اللعبة المحفوظة على هذا الجهاز (الأسماء والنقاط وكود الغرفة)، ويمكنك البدء من جديد.');
+      }
+    })
+    .catch(error => console.warn('تعذر فحص إعادة الضبط المركزي (سيُعاد الفحص عند عودة الاتصال):', error.message))
+    .finally(() => { resetCheckRunning = false; });
+}
+
+function watchCentralReset() {
+  if (!configured() || !window.firebase) return;
+  try {
+    if (!firebase.apps.length) firebase.initializeApp(window.firebaseConfig);
+    // fires on first connection and again after every reconnection
+    firebase.database().ref('.info/connected').on('value', snapshot => {
+      if (snapshot.val() === true) checkCentralReset();
+    });
+  } catch (error) {
+    console.warn('تعذر تشغيل مراقبة إعادة الضبط:', error);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCentralReset(); });
+}
+
+$('resetNoticeClose').onclick = () => { $('resetNotice').hidden = true; };
 
 function enterWithName(rawName) {
   const name = String(rawName || '').trim().replace(/\s+/g, ' ').slice(0, 32);
@@ -681,8 +774,7 @@ $('q').oninput = renderList;
 $('tp').onchange = renderList;
 $('th').onclick = () => {
   const root = document.documentElement;
-  const theme = root.dataset.theme ||
-    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  const theme = root.dataset.theme || 'dark';
   root.dataset.theme = theme === 'dark' ? 'light' : 'dark';
 };
 
@@ -711,6 +803,7 @@ fetch('words.json')
       $('appMain').hidden = true;
       $('entryName').focus();
     }
+    watchCentralReset();
   })
   .catch(error => {
     console.error('تعذر تحميل الكلمات:', error);
