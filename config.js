@@ -1,5 +1,4 @@
-
-// Firebase Web configuration
+// Firebase Web configuration (public client settings; never put service-account keys here).
 window.firebaseConfig = {
   apiKey: "AIzaSyA2wp-FESwlZoUk9ufQFAjKNvxGqtskKdA",
   authDomain: "jihad-abdullah-english.firebaseapp.com",

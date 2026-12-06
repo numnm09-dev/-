@@ -1,39 +1,534 @@
-const $=id=>document.getElementById(id);
-let W=[],players=['جهاد','عبدالله'],scores={},current='جهاد',activeDay=1,quiz=[],qi=0,correct=0,answered=false,mode='days';
-let roomCode='',db=null,roomRef=null,remotePlayers={},sessionSaved=false,uid=localStorage.getItem('vocab-player-uid');
-if(!uid){uid='p-'+Math.random().toString(36).slice(2)+Date.now().toString(36);localStorage.setItem('vocab-player-uid',uid)}
-try{const s=JSON.parse(localStorage.getItem('vocab-game-v1')||'{}');players=s.players||players;scores=s.scores||{};current=s.current||players[0];roomCode=s.roomCode||new URLSearchParams(location.search).get('room')||''}catch(e){}
-const save=()=>localStorage.setItem('vocab-game-v1',JSON.stringify({players,scores,current,roomCode}));
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const shuffle=a=>[...a].sort(()=>Math.random()-.5);
-function tts(t,l){if(!('speechSynthesis'in window))return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=l;u.rate=.9;const vs=speechSynthesis.getVoices().filter(v=>v.lang.toLowerCase().startsWith(l.split('-')[0]));const v=vs.find(v=>v.lang.toLowerCase()===l.toLowerCase())||vs[0];if(v)u.voice=v;speechSynthesis.speak(u)}
-function say(id){const w=W.find(x=>x.id===id);if(w)tts(w.en,'en-US')}
-function speakAll(id){const w=W.find(x=>x.id===id);if(!w)return;const seq=[[w.en,'en-US'],[w.ar,'ar-EG'],[w.ex,'en-US'],[w.ex_ar||w.explain_ar||'','ar-EG'],[w.explain_ar||'','ar-EG']].filter(x=>x[0]);let i=0;const next=()=>{if(i>=seq.length)return;const [txt,lang]=seq[i++];const u=new SpeechSynthesisUtterance(txt);u.lang=lang;u.rate=.88;u.onend=next;speechSynthesis.speak(u)};speechSynthesis.cancel();next()}
-function sectionTitle(n){if(n===1)return 'يوم جهاد';if(n===2)return 'يوم عبدالله';if(n===3){const lead=leader();return lead?`يوم ${lead}`:'يوم بطل التحدي'}if(n===5)return 'كأس الشوكولاتة الرمزي 🍫';if(n===10)return 'كأس كارت الأبطال الرمزي 📱';return W.find(w=>w.section===n)?.section_name||`مغامرة الكلمات ${n} 🌈`}
-function leader(){const rows=allScoreRows();return rows.sort((a,b)=>b.points-a.points)[0]?.name||''}
-function dayWords(n){return W.filter(w=>w.section===n).slice(0,20)}
-function localMe(){return scores[current]||{points:0,correct:0,days:[]}}
-function stats(){const me=localMe();$('s1').textContent=W.length;$('s2').textContent=me.correct||0;$('s3').textContent=me.points||0}
-function syncPlayers(){$('player').innerHTML=players.map(p=>`<option ${p===current?'selected':''}>${esc(p)}</option>`).join('');stats()}
-function show(n){mode=n;['days','lessonView','study','board','list'].forEach(x=>$(x).hidden=x!==({days:'days',lesson:'lessonView',study:'study',board:'board',list:'list'}[n]));$('t1').className=n==='days'?'p':'';$('t2').className=n==='board'?'p':'';$('t3').className=n==='list'?'p':'';if(n==='days')renderDays();if(n==='board')renderBoard();if(n==='list')renderList()}
-function renderDays(){$('sectionGrid').innerHTML=Array.from({length:75},(_,i)=>{const n=i+1,done=(localMe().days||[]).includes(n),count=dayWords(n).length;let prize=n===5?'<div class="prize">🍫 شارة كأس الشوكولاتة</div>':n===10?'<div class="prize">📱 شارة كارت الأبطال</div>':'';return `<article class="box day-card"><div class="pill">القسم ${n} · ${count} كلمة</div><h3>${esc(sectionTitle(n))}</h3><p>${done?'✅ أنهيت تحدي القسم':'الصبح شرح ومذاكرة — بالليل تحدي'}</p>${prize}<div class="progress"><span style="width:${done?100:0}%"></span></div><div class="day-actions"><button onclick="startLesson(${n})">🌞 شرح الصبح</button><button class="p" onclick="startDay(${n})">🌙 تحدي الليل</button></div></article>`}).join('')}
-function startLesson(n){activeDay=n;const list=dayWords(n);show('lesson');$('lessonView').innerHTML=`<div class="box"><div class="scoreline"><span class="pill">${esc(sectionTitle(n))}</span><span>شرح ${list.length} كلمة</span></div><h2>🌞 وقت التعلّم — اقرأ واسمع وكرّر</h2><p class="note">اقرأ الكلمة ومعناها والشرح والمثال. اضغط على زر الصوت لو عايز تسمع الكلمة والشرح.</p><div class="lesson-list">${list.map((w,i)=>`<article class="word-card"><div class="wordrow"><b>${i+1}. ${esc(w.en)}</b><span>${esc(w.ar)}</span></div><p class="tip">${esc(w.explain_ar||'')}</p><p class="ex">${esc(w.ex)}</p><p class="exar">${esc(w.ex_ar||'')}</p><div class="row"><button onclick="say('${esc(w.id)}')">🔊 نطق الكلمة</button><button onclick="speakAll('${esc(w.id)}')">🎧 اسمع الشرح والمثال</button></div></article>`).join('')}</div><div class="row"><button class="p" onclick="startDay(${n})">🌙 أنا جاهز للتحدي</button><button onclick="show('days')">رجوع للأقسام</button></div></div>`}
-function startDay(n){activeDay=n;quiz=shuffle(dayWords(n));qi=0;correct=0;answered=false;sessionSaved=false;publishLive(true);show('study');renderQuestion()}
-function renderQuestion(){const host=$('study');if(qi>=quiz.length){finishDay();return}const w=quiz[qi],opts=shuffle([w,...shuffle(W.filter(x=>x.id!==w.id)).slice(0,3)]);host.innerHTML=`<div class="box"><div class="scoreline"><span class="pill">${esc(sectionTitle(activeDay))}</span><span>السؤال ${qi+1} من 20</span><span>صح: ${correct}</span></div><div class="progress"><span style="width:${qi/20*100}%"></span></div><div class="question">${esc(w.en)}</div><div class="row"><button onclick="say('${esc(w.id)}')">🔊 اسمع الكلمة</button><button onclick="speakAll('${esc(w.id)}')">🎭 اسمع الشرح</button></div><p style="text-align:center">اختار المعنى الصحيح:</p><div class="answers">${opts.map(o=>`<button data-id="${esc(o.id)}" onclick="answer('${esc(w.id)}','${esc(o.id)}',this)">${esc(o.ar)}</button>`).join('')}</div><p id="feedback" class="note" style="text-align:center;min-height:24px"></p><div class="row"><button id="next" class="p" disabled onclick="nextQuestion()">السؤال التالي ←</button><button onclick="show('days')">خروج للأقسام</button></div></div>`}
-function answer(correctId,chosenId,btn){if(answered)return;answered=true;const buttons=[...document.querySelectorAll('.answers button')];buttons.forEach(b=>{b.disabled=true;if(b.dataset.id===correctId)b.classList.add('correct')});const good=chosenId===correctId;if(good){correct++;$('feedback').textContent='إجابة صحيحة! برافو عليك 🌟'}else{$('feedback').textContent='قريب! المعنى الصحيح: '+W.find(w=>w.id===correctId).ar;btn.classList.add('wrong')};$('next').disabled=false;publishLive(false)}
-function nextQuestion(){if(!answered)return;qi++;answered=false;renderQuestion()}
-function finishDay(){scores[current]=scores[current]||{points:0,correct:0,days:[]};const s=scores[current];s.correct=(s.correct||0)+correct;s.points=(s.points||0)+correct;if(!s.days.includes(activeDay))s.days.push(activeDay);save();stats();sessionSaved=true;publishLive(false);const reward=activeDay===5?'🍫 حصلت على شارة كأس الشوكولاتة!':activeDay===10?'📱 حصلت على شارة كارت الأبطال!':'';$('study').innerHTML=`<div class="box cardx"><div class="winner">${correct>=16?'🏆 أداء بطل!':correct>=10?'👏 شغل جميل!':'💪 كمل تدريب وهتتحسن!'}</div><h2>${esc(current)} خلص ${esc(sectionTitle(activeDay))}</h2><div class="question">${correct} / 20</div><p>جمعت ${correct} نقطة جديدة.</p><p class="prize">${reward}</p><button class="p" onclick="show('days')">الرجوع للأقسام</button> <button onclick="startDay(${activeDay})">إعادة التحدي</button></div>`}
-function allScoreRows(){const map={};Object.entries(scores).forEach(([name,s])=>map[name]={name,points:s.points||0,correct:s.correct||0,roundCorrect:0,roundTotal:0,days:(s.days||[]).length});Object.values(remotePlayers).forEach(p=>{if(!p||!p.name)return;map[p.name]={name:p.name,points:p.points||0,correct:p.correct||0,roundCorrect:p.roundCorrect||0,roundTotal:p.roundTotal||0,days:p.days||0,uid:p.uid}});return Object.values(map)}
-function renderLive(){const rows=allScoreRows().sort((a,b)=>(b.points-a.points)||(b.roundCorrect-a.roundCorrect));$('liveRoomLabel').textContent=roomCode?`الغرفة ${roomCode}`:'غرفة غير متصلة';$('liveBar').innerHTML=rows.length?rows.map((p,i)=>`<div class="liveplayer ${p.name===current?'me':''}"><b>${i===0?'👑 ':''}${esc(p.name)}</b><span>${p.points} نقطة</span><small>الجولة: ${p.roundCorrect||0}/${p.roundTotal||0}</small></div>`).join(''):'<span class="note">ابدأوا بإضافة لاعبين أو الانضمام لغرفة.</span>'}
-function renderBoard(){const rows=allScoreRows().sort((a,b)=>b.points-a.points);$('leaderboard').innerHTML=rows.map((r,i)=>`<div class="box wordrow"><span class="rank">${i+1}.</span><b>${esc(r.name)}</b><span>${r.points} نقطة · ${r.days||0} أقسام</span><small>الجولة الحالية ${r.roundCorrect||0}/${r.roundTotal||0}</small></div>`).join('')||'لسه مفيش نقاط. ابدأوا التحدي!'}
-function renderList(){const topics=[...new Map(W.map(w=>[w.topic,w.topic_ar]))];$('tp').innerHTML='<option value="">كل المواضيع</option>'+topics.map(([e,a])=>`<option value="${esc(e)}">${esc(a)}</option>`).join('');const q=$('q').value.trim().toLowerCase(),t=$('tp').value;$('ls').innerHTML=W.filter(w=>(!t||w.topic===t)&&(!q||w.en.toLowerCase().includes(q)||w.ar.includes(q))).slice(0,100).map(w=>`<div class="box"><div class="wordrow"><b>${esc(w.en)}</b><span>${esc(w.ar)}</span></div><p class="ex">${esc(w.ex)}</p><p class="exar">${esc(w.ex_ar)}</p><p class="tip">${esc(w.explain_ar)}</p><div class="row"><button onclick="say('${esc(w.id)}')">🔊 نطق</button><button onclick="speakAll('${esc(w.id)}')">🎭 شرح بالصوت</button></div></div>`).join('')||'<div class="box">مفيش نتائج.</div>'}
-function configured(){return window.firebaseConfig&&window.firebaseConfig.apiKey&&window.firebaseConfig.apiKey!=='YOUR_API_KEY'&&window.firebaseConfig.databaseURL}
-async function connectRoom(code){if(!configured()){ $('connectionStatus').textContent='المزامنة المباشرة لسه محتاجة إعداد Firebase المجاني. اقرأ FIREBASE-SETUP.md.';return}try{if(!firebase.apps.length)firebase.initializeApp(window.firebaseConfig);await firebase.auth().signInAnonymously();uid=firebase.auth().currentUser.uid;db=firebase.database();roomCode=code.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);if(roomRef)roomRef.off();roomRef=db.ref('rooms/'+roomCode+'/players');roomRef.on('value',snap=>{remotePlayers=snap.val()||{};renderLive();if(mode==='board')renderBoard()});$('roomCode').value=roomCode;$('connectionStatus').textContent='🟢 متصل — النتائج بتتحدث لحظيًا على الأجهزة المشتركة في نفس الغرفة.';save();publishLive(true);renderLive()}catch(e){$('connectionStatus').textContent='تعذر الاتصال. راجع إعداد Firebase والإنترنت.';console.error(e)}}
-function publishLive(reset){const me=localMe();const roundTotal=reset?0:Math.min(20,qi+1);const roundCorrect=reset?0:correct;const payload={uid,name:current,points:(me.points||0)+((reset||sessionSaved)?0:correct),correct:me.correct||0,roundCorrect,roundTotal,days:(me.days||[]).length,updatedAt:Date.now()};remotePlayers[uid]=payload;renderLive();if(roomRef)roomRef.child(uid).update(payload).catch(e=>console.warn(e))}
-$('player').onchange=e=>{current=e.target.value;save();stats();renderDays();publishLive(true);renderLive()};
-$('addPlayer').onclick=()=>{const n=$('newPlayer').value.trim();if(!n)return;if(players.includes(n)){current=n}else{players.push(n);current=n} $('newPlayer').value='';save();syncPlayers();renderDays();publishLive(true);renderLive()};
-$('createRoom').onclick=()=>{const code=Math.random().toString(36).slice(2,10).toUpperCase();$('roomCode').value=code;connectRoom(code)};
-$('joinRoom').onclick=()=>{const code=$('roomCode').value.trim();if(code.length<6){$('connectionStatus').textContent='اكتب كود الغرفة المكوّن من 6 أحرف على الأقل.';return}connectRoom(code)};
-$('copyRoom').onclick=()=>{if(!roomCode)return; navigator.clipboard?.writeText(roomCode).then(()=>{$('connectionStatus').textContent='تم نسخ كود الغرفة. ابعته لصاحبك.'}).catch(()=>{$('connectionStatus').textContent='انسخ الكود الظاهر في الخانة وابعته لصاحبك.'})};
-$('t1').onclick=()=>show('days');$('t2').onclick=()=>show('board');$('t3').onclick=()=>show('list');$('q').oninput=renderList;$('tp').onchange=renderList;$('th').onclick=()=>{const d=document.documentElement,x=d.dataset.theme||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light');d.dataset.theme=x==='dark'?'light':'dark'};
-fetch('words.json').then(r=>r.json()).then(d=>{W=d;if(W.length!==1500)throw new Error('word count');if(W.some((w,i)=>w.section!==Math.floor(i/20)+1))throw new Error('section layout');syncPlayers();show('days');renderLive();if(roomCode)connectRoom(roomCode)}).catch(e=>{$('days').innerHTML='<div class="box">تعذر تحميل الكلمات. تأكد من رفع ملف words.json مع ملفات الموقع.</div>';console.error(e)});
+const $ = id => document.getElementById(id);
+
+let W = [];
+let players = ['جهاد', 'عبدالله'];
+let scores = {};
+let current = 'جهاد';
+let activeDay = 1;
+let quiz = [];
+let qi = 0;
+let correct = 0;
+let answered = false;
+let mode = 'days';
+
+let roomCode = '';
+let db = null;
+let roomRef = null;
+let roomListener = null;
+let remotePlayers = {};
+let sessionSaved = false;
+let uid = localStorage.getItem('vocab-player-uid') || '';
+
+try {
+  const saved = JSON.parse(localStorage.getItem('vocab-game-v1') || '{}');
+  players = Array.isArray(saved.players) && saved.players.length ? saved.players : players;
+  scores = saved.scores && typeof saved.scores === 'object' ? saved.scores : {};
+  current = players.includes(saved.current) ? saved.current : players[0];
+  roomCode = saved.roomCode || new URLSearchParams(location.search).get('room') || '';
+} catch (error) {
+  console.warn('تعذر قراءة التقدم المحلي السابق:', error);
+}
+
+const save = () => localStorage.setItem('vocab-game-v1', JSON.stringify({
+  players, scores, current, roomCode
+}));
+
+const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[ch]));
+
+function shuffle(items) {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+function tts(text, language) {
+  if (!('speechSynthesis' in window) || !text) return;
+  window.speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = language;
+  utterance.rate = 0.9;
+  const voices = window.speechSynthesis.getVoices()
+    .filter(voice => voice.lang.toLowerCase().startsWith(language.split('-')[0]));
+  const voice = voices.find(v => v.lang.toLowerCase() === language.toLowerCase()) || voices[0];
+  if (voice) utterance.voice = voice;
+  window.speechSynthesis.speak(utterance);
+}
+
+function say(id) {
+  const word = W.find(item => item.id === id);
+  if (word) tts(word.en, 'en-US');
+}
+
+function speakAll(id) {
+  const word = W.find(item => item.id === id);
+  if (!word || !('speechSynthesis' in window)) return;
+  const sequence = [
+    [word.en, 'en-US'],
+    [word.ar, 'ar-EG'],
+    [word.ex, 'en-US'],
+    [word.ex_ar || '', 'ar-EG'],
+    [word.explain_ar || '', 'ar-EG']
+  ].filter(([text]) => text);
+  window.speechSynthesis.cancel();
+  let index = 0;
+  const playNext = () => {
+    if (index >= sequence.length) return;
+    const [text, language] = sequence[index++];
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = language;
+    utterance.rate = 0.88;
+    utterance.onend = playNext;
+    window.speechSynthesis.speak(utterance);
+  };
+  playNext();
+}
+
+function localMe() {
+  if (!scores[current] || typeof scores[current] !== 'object') {
+    scores[current] = { points: 0, correct: 0, days: [] };
+  }
+  const me = scores[current];
+  me.points = Number(me.points) || 0;
+  me.correct = Number(me.correct) || 0;
+  if (!Array.isArray(me.days)) me.days = [];
+  return me;
+}
+
+function stats() {
+  const me = localMe();
+  $('s1').textContent = W.length;
+  $('s2').textContent = me.correct;
+  $('s3').textContent = me.points;
+}
+
+function syncPlayers() {
+  $('player').innerHTML = players.map(name =>
+    `<option value="${esc(name)}" ${name === current ? 'selected' : ''}>${esc(name)}</option>`
+  ).join('');
+  stats();
+}
+
+function leader() {
+  return allScoreRows().sort((a, b) => b.points - a.points)[0]?.name || '';
+}
+
+function sectionTitle(number) {
+  if (number === 1) return 'يوم جهاد';
+  if (number === 2) return 'يوم عبدالله';
+  if (number === 3) return leader() ? `يوم ${leader()}` : 'يوم بطل التحدي';
+  if (number === 5) return 'كأس الشوكولاتة الرمزي 🍫';
+  if (number === 10) return 'كأس كارت الأبطال الرمزي 📱';
+  return W.find(word => word.section === number)?.section_name || `مغامرة الكلمات ${number} 🌈`;
+}
+
+function dayWords(number) {
+  return W.filter(word => word.section === number).slice(0, 20);
+}
+
+function show(name) {
+  mode = name;
+  const ids = {
+    days: 'days',
+    lesson: 'lessonView',
+    study: 'study',
+    board: 'board',
+    list: 'list'
+  };
+  Object.values(ids).forEach(id => { $(id).hidden = true; });
+  $(ids[name]).hidden = false;
+
+  $('t1').className = name === 'days' ? 'p' : '';
+  $('t2').className = name === 'board' ? 'p' : '';
+  $('t3').className = name === 'list' ? 'p' : '';
+
+  if (name === 'days') renderDays();
+  if (name === 'board') renderBoard();
+  if (name === 'list') renderList();
+}
+
+function renderDays() {
+  $('sectionGrid').innerHTML = Array.from({ length: 75 }, (_, index) => {
+    const number = index + 1;
+    const done = (localMe().days || []).includes(number);
+    const count = dayWords(number).length;
+    const prize = number === 5
+      ? '<div class="prize">🍫 شارة كأس الشوكولاتة</div>'
+      : number === 10 ? '<div class="prize">📱 شارة كارت الأبطال</div>' : '';
+    return `<article class="box day-card">
+      <div class="pill">القسم ${number} · ${count} كلمة</div>
+      <h3>${esc(sectionTitle(number))}</h3>
+      <p>${done ? '✅ أنهيت تحدي القسم' : 'الصبح شرح ومذاكرة — بالليل تحدي'}</p>
+      ${prize}
+      <div class="progress"><span style="width:${done ? 100 : 0}%"></span></div>
+      <div class="day-actions">
+        <button onclick="startLesson(${number})">🌞 شرح الصبح</button>
+        <button class="p" onclick="startDay(${number})">🌙 تحدي الليل</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+function startLesson(number) {
+  activeDay = number;
+  const list = dayWords(number);
+  show('lesson');
+  $('lessonView').innerHTML = `<div class="box">
+    <div class="scoreline"><span class="pill">${esc(sectionTitle(number))}</span><span>شرح ${list.length} كلمة</span></div>
+    <h2>🌞 وقت التعلّم — اقرأ واسمع وكرّر</h2>
+    <p class="note">اقرأ الكلمة ومعناها والشرح والمثال. استخدم أزرار الصوت للاستماع.</p>
+    <div class="lesson-list">${list.map((word, index) => `<article class="word-card">
+      <div class="wordrow"><b>${index + 1}. ${esc(word.en)}</b><span>${esc(word.ar)}</span></div>
+      <p class="tip">${esc(word.explain_ar || '')}</p>
+      <p class="ex">${esc(word.ex || '')}</p>
+      <p class="exar">${esc(word.ex_ar || '')}</p>
+      <div class="row">
+        <button onclick="say('${esc(word.id)}')">🔊 نطق الكلمة</button>
+        <button onclick="speakAll('${esc(word.id)}')">🎧 اسمع الشرح والمثال</button>
+      </div>
+    </article>`).join('')}</div>
+    <div class="row">
+      <button class="p" onclick="startDay(${number})">🌙 أنا جاهز للتحدي</button>
+      <button onclick="show('days')">رجوع للأقسام</button>
+    </div>
+  </div>`;
+}
+
+function startDay(number) {
+  activeDay = number;
+  quiz = shuffle(dayWords(number));
+  qi = 0;
+  correct = 0;
+  answered = false;
+  sessionSaved = false;
+  publishLive(true);
+  show('study');
+  renderQuestion();
+}
+
+function renderQuestion() {
+  const host = $('study');
+  if (qi >= quiz.length) {
+    finishDay();
+    return;
+  }
+  const word = quiz[qi];
+  const options = shuffle([word, ...shuffle(W.filter(item => item.id !== word.id)).slice(0, 3)]);
+  host.innerHTML = `<div class="box">
+    <div class="scoreline">
+      <span class="pill">${esc(sectionTitle(activeDay))}</span>
+      <span>السؤال ${qi + 1} من ${quiz.length}</span>
+      <span>صح: ${correct}</span>
+    </div>
+    <div class="progress"><span style="width:${qi / Math.max(quiz.length, 1) * 100}%"></span></div>
+    <div class="question">${esc(word.en)}</div>
+    <div class="row">
+      <button onclick="say('${esc(word.id)}')">🔊 اسمع الكلمة</button>
+      <button onclick="speakAll('${esc(word.id)}')">🎭 اسمع الشرح</button>
+    </div>
+    <p style="text-align:center">اختار المعنى الصحيح:</p>
+    <div class="answers">${options.map(option => `<button data-id="${esc(option.id)}" onclick="answer('${esc(word.id)}','${esc(option.id)}',this)">${esc(option.ar)}</button>`).join('')}</div>
+    <p id="feedback" class="note" style="text-align:center;min-height:24px"></p>
+    <div class="row">
+      <button id="next" class="p" disabled onclick="nextQuestion()">السؤال التالي ←</button>
+      <button onclick="show('days')">خروج للأقسام</button>
+    </div>
+  </div>`;
+}
+
+function answer(correctId, chosenId, button) {
+  if (answered) return;
+  answered = true;
+  const buttons = [...document.querySelectorAll('.answers button')];
+  buttons.forEach(item => {
+    item.disabled = true;
+    if (item.dataset.id === correctId) item.classList.add('correct');
+  });
+  const isCorrect = chosenId === correctId;
+  if (isCorrect) {
+    correct++;
+    $('feedback').textContent = 'إجابة صحيحة! أحسنت 🌟';
+  } else {
+    const correctWord = W.find(word => word.id === correctId);
+    $('feedback').textContent = `المعنى الصحيح: ${correctWord?.ar || ''}`;
+    button.classList.add('wrong');
+  }
+  $('next').disabled = false;
+  stats();
+  publishLive(false);
+}
+
+function nextQuestion() {
+  if (!answered) return;
+  qi++;
+  answered = false;
+  renderQuestion();
+}
+
+function finishDay() {
+  const me = localMe();
+  me.correct += correct;
+  me.points += correct;
+  if (!me.days.includes(activeDay)) me.days.push(activeDay);
+  save();
+  sessionSaved = true;
+  stats();
+  publishLive(false);
+  const reward = activeDay === 5
+    ? '🍫 حصلت على شارة كأس الشوكولاتة!'
+    : activeDay === 10 ? '📱 حصلت على شارة كارت الأبطال!' : '';
+  $('study').innerHTML = `<div class="box cardx">
+    <div class="winner">${correct >= 16 ? '🏆 أداء بطل!' : correct >= 10 ? '👏 شغل جميل!' : '💪 كمل تدريب وهتتحسن!'}</div>
+    <h2>${esc(current)} خلص ${esc(sectionTitle(activeDay))}</h2>
+    <div class="question">${correct} / ${quiz.length}</div>
+    <p>جمعت ${correct} نقطة جديدة.</p>
+    <p class="prize">${reward}</p>
+    <button class="p" onclick="show('days')">الرجوع للأقسام</button>
+    <button onclick="startDay(${activeDay})">إعادة التحدي</button>
+  </div>`;
+}
+
+function allScoreRows() {
+  if (roomRef) {
+    return Object.entries(remotePlayers).map(([playerUid, player]) => ({
+      uid: playerUid,
+      name: player?.name || 'لاعب',
+      points: Number(player?.points) || 0,
+      correct: Number(player?.correct) || 0,
+      roundCorrect: Number(player?.roundCorrect) || 0,
+      roundTotal: Number(player?.roundTotal) || 0,
+      days: Number(player?.days) || 0
+    }));
+  }
+  return Object.entries(scores).map(([name, score]) => ({
+    uid: `local:${name}`,
+    name,
+    points: Number(score?.points) || 0,
+    correct: Number(score?.correct) || 0,
+    roundCorrect: 0,
+    roundTotal: 0,
+    days: Array.isArray(score?.days) ? score.days.length : 0
+  }));
+}
+
+function renderLive() {
+  const rows = allScoreRows().sort((a, b) =>
+    (b.points - a.points) || (b.roundCorrect - a.roundCorrect)
+  );
+  $('liveRoomLabel').textContent = roomCode ? `الغرفة ${roomCode}` : 'نتائج هذا الجهاز';
+  $('liveBar').innerHTML = rows.length
+    ? rows.map((player, index) => `<div class="liveplayer ${player.uid === uid ? 'me' : ''}">
+        <b>${index === 0 ? '👑 ' : ''}${esc(player.name)}</b>
+        <span>${player.points} نقطة</span>
+        <small>الجولة: ${player.roundCorrect}/${player.roundTotal}</small>
+      </div>`).join('')
+    : '<span class="note">ابدأوا التحدي لعرض النتائج هنا.</span>';
+}
+
+function renderBoard() {
+  const rows = allScoreRows().sort((a, b) => b.points - a.points);
+  $('leaderboard').innerHTML = rows.map((player, index) =>
+    `<div class="box wordrow">
+      <span class="rank">${index + 1}.</span>
+      <b>${esc(player.name)}</b>
+      <span>${player.points} نقطة · ${player.days} أقسام</span>
+      <small>الجولة الحالية ${player.roundCorrect}/${player.roundTotal}</small>
+    </div>`
+  ).join('') || '<div class="box">لسه مفيش نقاط. ابدأوا التحدي!</div>';
+}
+
+function renderList() {
+  const topics = [...new Map(W.map(word => [word.topic, word.topic_ar]))];
+  $('tp').innerHTML = '<option value="">كل المواضيع</option>' +
+    topics.map(([english, arabic]) => `<option value="${esc(english)}">${esc(arabic || english)}</option>`).join('');
+  const query = $('q').value.trim().toLowerCase();
+  const topic = $('tp').value;
+  $('ls').innerHTML = W.filter(word =>
+    (!topic || word.topic === topic) &&
+    (!query || word.en.toLowerCase().includes(query) || word.ar.includes(query))
+  ).slice(0, 100).map(word => `<div class="box">
+    <div class="wordrow"><b>${esc(word.en)}</b><span>${esc(word.ar)}</span></div>
+    <p class="ex">${esc(word.ex || '')}</p>
+    <p class="exar">${esc(word.ex_ar || '')}</p>
+    <p class="tip">${esc(word.explain_ar || '')}</p>
+    <div class="row">
+      <button onclick="say('${esc(word.id)}')">🔊 نطق</button>
+      <button onclick="speakAll('${esc(word.id)}')">🎭 شرح بالصوت</button>
+    </div>
+  </div>`).join('') || '<div class="box">مفيش نتائج.</div>';
+}
+
+function configured() {
+  const config = window.firebaseConfig;
+  return Boolean(config && config.apiKey && config.projectId && config.databaseURL &&
+    config.apiKey !== 'YOUR_API_KEY');
+}
+
+function makeRoomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(8);
+  if (window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+    return [...bytes].map(byte => alphabet[byte % alphabet.length]).join('');
+  }
+  return Array.from({ length: 8 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('');
+}
+
+function livePayload(reset = false) {
+  const me = localMe();
+  const unsavedCorrect = sessionSaved ? 0 : correct;
+  return {
+    uid,
+    name: current,
+    points: me.points + unsavedCorrect,
+    correct: me.correct + unsavedCorrect,
+    roundCorrect: reset ? 0 : correct,
+    roundTotal: reset ? 0 : Math.min(quiz.length || 20, qi + (answered ? 1 : 0)),
+    days: me.days.length,
+    updatedAt: Date.now()
+  };
+}
+
+function publishLive(reset = false) {
+  if (!roomRef || !uid) {
+    renderLive();
+    return;
+  }
+  const payload = livePayload(reset);
+  roomRef.child(uid).update(payload).catch(error => {
+    console.error('فشل تحديث نتيجة اللاعب:', error);
+    $('connectionStatus').textContent = 'الاتصال موجود لكن تعذر حفظ النتيجة. راجع قواعد قاعدة البيانات.';
+  });
+}
+
+async function connectRoom(code) {
+  if (!configured()) {
+    $('connectionStatus').textContent = 'إعدادات Firebase غير مكتملة في config.js.';
+    return;
+  }
+  const normalized = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!/^[A-Z0-9]{6,12}$/.test(normalized)) {
+    $('connectionStatus').textContent = 'كود الغرفة لازم يكون من 6 إلى 12 حرفًا أو رقمًا.';
+    return;
+  }
+
+  $('connectionStatus').textContent = '⏳ جاري الاتصال بالغرفة والتحقق من الحفظ...';
+  try {
+    if (!window.firebase?.apps?.length) firebase.initializeApp(window.firebaseConfig);
+    const credential = await firebase.auth().signInAnonymously();
+    uid = credential.user.uid;
+    localStorage.setItem('vocab-player-uid', uid);
+    db = firebase.database();
+
+    if (roomRef && roomListener) roomRef.off('value', roomListener);
+    roomCode = normalized;
+    roomRef = db.ref(`rooms/${roomCode}/players`);
+    remotePlayers = {};
+
+    // Register this device's player first; room reads are allowed only after this record exists.
+    await roomRef.child(uid).update(livePayload(true));
+
+    roomListener = snapshot => {
+      remotePlayers = snapshot.val() || {};
+      renderLive();
+      if (mode === 'board') renderBoard();
+    };
+    roomRef.on('value', roomListener, error => {
+      console.error('خطأ قراءة الغرفة:', error);
+      $('connectionStatus').textContent = 'تعذر قراءة الغرفة. تأكد من الكود وقواعد Firebase.';
+    });
+
+    $('roomCode').value = roomCode;
+    $('connectionStatus').textContent = '🟢 تم الاتصال وحفظ سجل اللاعب. النتائج ستتحدث لحظيًا.';
+    save();
+    renderLive();
+  } catch (error) {
+    console.error('Firebase room connection failed:', error);
+    roomRef = null;
+    roomListener = null;
+    remotePlayers = {};
+    $('connectionStatus').textContent =
+      'تعذر الاتصال أو حفظ سجل اللاعب. راجع الإنترنت وإعدادات Firebase وقواعد قاعدة البيانات.';
+    renderLive();
+  }
+}
+
+$('player').onchange = event => {
+  current = event.target.value;
+  save();
+  stats();
+  renderDays();
+  publishLive(true);
+};
+
+$('addPlayer').onclick = () => {
+  const name = $('newPlayer').value.trim().slice(0, 32);
+  if (!name) return;
+  if (!players.includes(name)) players.push(name);
+  current = name;
+  $('newPlayer').value = '';
+  save();
+  syncPlayers();
+  renderDays();
+  publishLive(true);
+};
+
+$('createRoom').onclick = () => {
+  const code = makeRoomCode();
+  $('roomCode').value = code;
+  connectRoom(code);
+};
+
+$('joinRoom').onclick = () => connectRoom($('roomCode').value.trim());
+
+$('copyRoom').onclick = async () => {
+  if (!roomCode) {
+    $('connectionStatus').textContent = 'أنشئ غرفة أو انضم إلى غرفة أولًا.';
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(roomCode);
+    $('connectionStatus').textContent = 'تم نسخ كود الغرفة. شاركه مع الشخص الذي تريد اللعب معه فقط.';
+  } catch {
+    $('connectionStatus').textContent = `انسخ الكود يدويًا: ${roomCode}`;
+  }
+};
+
+$('t1').onclick = () => show('days');
+$('t2').onclick = () => show('board');
+$('t3').onclick = () => show('list');
+$('q').oninput = renderList;
+$('tp').onchange = renderList;
+$('th').onclick = () => {
+  const root = document.documentElement;
+  const theme = root.dataset.theme ||
+    (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  root.dataset.theme = theme === 'dark' ? 'light' : 'dark';
+};
+
+fetch('words.json')
+  .then(response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  })
+  .then(words => {
+    if (!Array.isArray(words) || words.length !== 1500) {
+      throw new Error('ملف الكلمات لا يحتوي على 1500 مدخل بالضبط.');
+    }
+    if (words.some((word, index) => word.section !== Math.floor(index / 20) + 1)) {
+      throw new Error('ترتيب الأقسام في ملف الكلمات غير صحيح.');
+    }
+    W = words;
+    syncPlayers();
+    show('days');
+    renderLive();
+    if (roomCode) connectRoom(roomCode);
+  })
+  .catch(error => {
+    console.error('تعذر تحميل الكلمات:', error);
+    $('days').innerHTML = '<div class="box">تعذر تحميل الكلمات. تأكد من رفع ملف words.json بجوار index.html.</div>';
+  });
