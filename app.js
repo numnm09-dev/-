@@ -18,6 +18,17 @@ let roomListener = null;
 let remotePlayers = {};
 let sessionSaved = false;
 let uid = localStorage.getItem('vocab-player-uid') || '';
+// Room challenges use a restricted exam UI. This is client-side deterrence,
+// not a substitute for server-authoritative grading.
+let examMode = false;
+let examDisqualified = false;
+let examViolationReason = '';
+let examStartedAt = 0;
+let examStateKey = '';
+let examExitKey = '';
+let examListenersInstalled = false;
+let examExitAttemptPending = false;
+let roomExamCompleted = false;
 
 try {
   const saved = JSON.parse(localStorage.getItem('vocab-game-v1') || '{}');
@@ -47,7 +58,7 @@ function shuffle(items) {
 }
 
 function tts(text, language) {
-  if (!('speechSynthesis' in window) || !text) return;
+  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted) || !('speechSynthesis' in window) || !text) return;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = language;
@@ -60,11 +71,13 @@ function tts(text, language) {
 }
 
 function say(id) {
+  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted)) return;
   const word = W.find(item => item.id === id);
   if (word) tts(word.en, 'en-US');
 }
 
 function speakAll(id) {
+  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted)) return;
   const word = W.find(item => item.id === id);
   if (!word || !('speechSynthesis' in window)) return;
   const sequence = [
@@ -131,6 +144,14 @@ function dayWords(number) {
 }
 
 function show(name) {
+  if (roomRef && !roomExamCompleted && ['lesson', 'list'].includes(name)) {
+    $('connectionStatus').textContent = 'الغرفة في وضع الامتحان: الشرح وقائمة الكلمات غير متاحين حتى تسليم المحاولة.';
+    return;
+  }
+  if (examMode && !sessionSaved && name !== 'study') {
+    disqualifyExam('محاولة مغادرة شاشة الامتحان');
+    return;
+  }
   mode = name;
   const ids = {
     days: 'days',
@@ -174,6 +195,10 @@ function renderDays() {
 }
 
 function startLesson(number) {
+  if ((examMode && !sessionSaved) || (roomRef && !roomExamCompleted)) {
+    $('connectionStatus').textContent = 'الشرح غير متاح أثناء وجودك في غرفة الامتحان.';
+    return;
+  }
   activeDay = number;
   const list = dayWords(number);
   show('lesson');
@@ -198,16 +223,137 @@ function startLesson(number) {
   </div>`;
 }
 
+function examKeyFor(number) {
+  return roomCode ? `vocab-exam-${roomCode}-${uid || 'guest'}` : '';
+}
+
+function beginRoomExam(number) {
+  examMode = Boolean(roomRef && uid);
+  examDisqualified = false;
+  examViolationReason = '';
+  examStartedAt = Date.now();
+  examStateKey = examMode ? examKeyFor(number) : '';
+  examExitKey = examStateKey ? `${examStateKey}-exit` : '';
+
+  if (!examMode) return true;
+  roomExamCompleted = false;
+  try {
+    const previous = JSON.parse(localStorage.getItem(examStateKey) || 'null');
+    if (previous && previous.status === 'submitted') {
+      $('connectionStatus').textContent = 'هذه المحاولة اكتملت بالفعل على هذا الجهاز ولا يمكن إعادتها.';
+      return false;
+    }
+    if (previous && ['in_progress', 'disqualified'].includes(previous.status)) {
+      $('connectionStatus').textContent = 'توجد محاولة امتحان سابقة غير مكتملة. استعدناها كحالة مقفلة؛ لن تبدأ محاولة جديدة.';
+      examDisqualified = true;
+      examViolationReason = 'محاولة سابقة غير مكتملة أو مغادرة غير مكتملة';
+      activeDay = Number(previous.day) || number;
+    }
+    if (examExitKey && localStorage.getItem(examExitKey) === '1') {
+      examDisqualified = true;
+      examViolationReason = 'تم رصد محاولة مغادرة الصفحة أثناء الامتحان';
+      localStorage.removeItem(examExitKey);
+    }
+    localStorage.setItem(examStateKey, JSON.stringify({
+      status: 'in_progress', roomCode, uid, day: number, startedAt: examStartedAt,
+      disqualified: examDisqualified, violation: examViolationReason
+    }));
+  } catch (error) {
+    console.warn('تعذر حفظ حالة الامتحان محليًا:', error);
+  }
+  installExamGuards();
+  return true;
+}
+
+function persistExamState(status = 'in_progress') {
+  if (!examMode || !examStateKey) return;
+  try {
+    localStorage.setItem(examStateKey, JSON.stringify({
+      status, roomCode, uid, day: activeDay, startedAt: examStartedAt,
+      updatedAt: Date.now(), disqualified: examDisqualified,
+      violation: examViolationReason, question: qi, correct: examDisqualified ? 0 : correct
+    }));
+  } catch (error) {
+    console.warn('تعذر حفظ حالة الامتحان:', error);
+  }
+}
+
+function disqualifyExam(reason) {
+  if (!examMode || sessionSaved || examDisqualified) return;
+  examDisqualified = true;
+  examViolationReason = reason || 'مخالفة قواعد الامتحان';
+  correct = 0;
+  persistExamState('disqualified');
+  if (mode === 'study' && quiz.length) finishDay();
+}
+
+function installExamGuards() {
+  if (examListenersInstalled) return;
+  examListenersInstalled = true;
+  const style = document.createElement('style');
+  style.id = 'secure-exam-style';
+  style.textContent = `body.exam-active #study, body.exam-active #study * { -webkit-user-select:none !important; user-select:none !important; } body.exam-active #study input, body.exam-active #study textarea { user-select:text !important; }`;
+  document.head.appendChild(style);
+
+  document.addEventListener('copy', event => {
+    if (examMode && !sessionSaved && mode === 'study') {
+      event.preventDefault();
+      disqualifyExam('محاولة نسخ محتوى الامتحان');
+    }
+  }, true);
+  document.addEventListener('contextmenu', event => {
+    if (examMode && !sessionSaved && mode === 'study') event.preventDefault();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (examMode && !sessionSaved && mode === 'study' &&
+        (event.ctrlKey || event.metaKey) && ['c', 'x'].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      disqualifyExam('محاولة استخدام اختصار النسخ أو القص أثناء الامتحان');
+    }
+  }, true);
+  window.addEventListener('beforeunload', event => {
+    if (examMode && !sessionSaved && mode === 'study') {
+      try { localStorage.setItem(examExitKey, '1'); examExitAttemptPending = true; } catch (_) {}
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+  history.pushState({ secureExam: true }, '', location.href);
+  window.addEventListener('popstate', () => {
+    if (examMode && !sessionSaved && mode === 'study') {
+      history.pushState({ secureExam: true }, '', location.href);
+      disqualifyExam('محاولة الرجوع للخلف أثناء الامتحان');
+    }
+  });
+  window.addEventListener('focus', () => {
+    // If the browser's leave-page confirmation was cancelled, clear the marker.
+    if (examExitAttemptPending && examExitKey) {
+      try { localStorage.removeItem(examExitKey); } catch (_) {}
+      examExitAttemptPending = false;
+    }
+  });
+  document.body.classList.add('exam-active');
+}
+
 function startDay(number) {
   activeDay = number;
-  quiz = shuffle(dayWords(number));
+  if (roomRef && !beginRoomExam(number)) return;
+  if (!roomRef) {
+    examMode = false;
+    examDisqualified = false;
+    examViolationReason = '';
+    document.body.classList.remove('exam-active');
+  }
+  quiz = shuffle(dayWords(activeDay));
   qi = 0;
   correct = 0;
   answered = false;
   sessionSaved = false;
+  persistExamState();
   publishLive(true);
   show('study');
-  renderQuestion();
+  if (examDisqualified) finishDay();
+  else renderQuestion();
 }
 
 function renderQuestion() {
@@ -226,16 +372,13 @@ function renderQuestion() {
     </div>
     <div class="progress"><span style="width:${qi / Math.max(quiz.length, 1) * 100}%"></span></div>
     <div class="question">${esc(word.en)}</div>
-    <div class="row">
-      <button onclick="say('${esc(word.id)}')">🔊 اسمع الكلمة</button>
-      <button onclick="speakAll('${esc(word.id)}')">🎭 اسمع الشرح</button>
-    </div>
+    ${examMode ? '<p class="note" style="text-align:center">🔒 وضع الامتحان: النطق والشرح والنسخ معطّلة.</p>' : `<div class="row"><button onclick="say('${esc(word.id)}')">🔊 اسمع الكلمة</button><button onclick="speakAll('${esc(word.id)}')">🎭 اسمع الشرح</button></div>`}
     <p style="text-align:center">اختار المعنى الصحيح:</p>
     <div class="answers">${options.map(option => `<button data-id="${esc(option.id)}" onclick="answer('${esc(word.id)}','${esc(option.id)}',this)">${esc(option.ar)}</button>`).join('')}</div>
     <p id="feedback" class="note" style="text-align:center;min-height:24px"></p>
     <div class="row">
       <button id="next" class="p" disabled onclick="nextQuestion()">السؤال التالي ←</button>
-      <button onclick="show('days')">خروج للأقسام</button>
+      ${examMode ? '<span class="note">لا تغلق الصفحة حتى تسليم الامتحان</span>' : `<button onclick="show('days')">خروج للأقسام</button>`}
     </div>
   </div>`;
 }
@@ -254,10 +397,11 @@ function answer(correctId, chosenId, button) {
     $('feedback').textContent = 'إجابة صحيحة! أحسنت 🌟';
   } else {
     const correctWord = W.find(word => word.id === correctId);
-    $('feedback').textContent = `المعنى الصحيح: ${correctWord?.ar || ''}`;
+    $('feedback').textContent = examMode ? 'إجابة غير صحيحة.' : `المعنى الصحيح: ${correctWord?.ar || ''}`;
     button.classList.add('wrong');
   }
   $('next').disabled = false;
+  persistExamState();
   stats();
   publishLive(false);
 }
@@ -270,12 +414,18 @@ function nextQuestion() {
 }
 
 function finishDay() {
+  if (sessionSaved) return;
   const me = localMe();
-  me.correct += correct;
-  me.points += correct;
+  const finalCorrect = examDisqualified ? 0 : correct;
+  me.correct += finalCorrect;
+  me.points += finalCorrect;
   if (!me.days.includes(activeDay)) me.days.push(activeDay);
   save();
   sessionSaved = true;
+  if (examMode) {
+    persistExamState('submitted');
+    roomExamCompleted = true;
+  }
   stats();
   publishLive(false);
   const reward = activeDay === 5
@@ -284,12 +434,18 @@ function finishDay() {
   $('study').innerHTML = `<div class="box cardx">
     <div class="winner">${correct >= 16 ? '🏆 أداء بطل!' : correct >= 10 ? '👏 شغل جميل!' : '💪 كمل تدريب وهتتحسن!'}</div>
     <h2>${esc(current)} خلص ${esc(sectionTitle(activeDay))}</h2>
-    <div class="question">${correct} / ${quiz.length}</div>
-    <p>جمعت ${correct} نقطة جديدة.</p>
-    <p class="prize">${reward}</p>
-    <button class="p" onclick="show('days')">الرجوع للأقسام</button>
-    <button onclick="startDay(${activeDay})">إعادة التحدي</button>
+    <div class="question">${finalCorrect} / ${quiz.length}</div>
+    <p>${examDisqualified ? `تم اعتماد صفر بسبب مخالفة: ${esc(examViolationReason)}.` : `جمعت ${finalCorrect} نقطة جديدة.`}</p>
+    <p class="prize">${examDisqualified ? 'تم إغلاق محاولة الامتحان.' : reward}</p>
+    <button class="p" onclick="leaveFinishedExam()">الرجوع للأقسام</button>
+    ${examMode ? '' : `<button onclick="startDay(${activeDay})">إعادة التحدي</button>`}
   </div>`;
+}
+
+function leaveFinishedExam() {
+  examMode = false;
+  document.body.classList.remove('exam-active');
+  show('days');
 }
 
 function allScoreRows() {
@@ -426,6 +582,11 @@ async function connectRoom(code) {
 
     if (roomRef && roomListener) roomRef.off('value', roomListener);
     roomCode = normalized;
+    roomExamCompleted = false;
+    try {
+      const priorExam = JSON.parse(localStorage.getItem(examKeyFor(1)) || 'null');
+      roomExamCompleted = Boolean(priorExam && priorExam.status === 'submitted');
+    } catch (_) {}
     roomRef = db.ref(`rooms/${roomCode}/players`);
     remotePlayers = {};
 
@@ -443,7 +604,9 @@ async function connectRoom(code) {
     });
 
     $('roomCode').value = roomCode;
-    $('connectionStatus').textContent = '🟢 تم الاتصال وحفظ سجل اللاعب. النتائج ستتحدث لحظيًا.';
+    $('connectionStatus').textContent = '🟢 تم الاتصال وحفظ سجل اللاعب. الغرفة تعمل بوضع الامتحان عند بدء التحدي.';
+    if (mode === 'study' && !sessionSaved) startDay(activeDay);
+    else if (mode === 'lesson' || mode === 'list') show('days');
     save();
     renderLive();
   } catch (error) {
