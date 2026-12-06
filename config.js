@@ -1,9 +1,12 @@
-// Firebase Web configuration. Replace the placeholder values with your project's web app config.
-// This config is public by design; never put private service-account keys in this file.
+
+// Firebase Web configuration
 window.firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com",
-  projectId: "YOUR_PROJECT_ID",
-  appId: "YOUR_APP_ID"
+  apiKey: "AIzaSyA2wp-FESwlZoUk9ufQFAjKNvxGqtskKdA",
+  authDomain: "jihad-abdullah-english.firebaseapp.com",
+  databaseURL: "https://jihad-abdullah-english-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "jihad-abdullah-english",
+  storageBucket: "jihad-abdullah-english.firebasestorage.app",
+  messagingSenderId: "695632365996",
+  appId: "1:695632365996:web:9f6b5dcae122ba9e9a1209",
+  measurementId: "G-PNW6XN45VS"
 };
