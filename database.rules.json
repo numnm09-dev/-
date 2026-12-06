@@ -1,0 +1,15 @@
+{
+  "rules": {
+    "rooms": {
+      "$roomId": {
+        ".read": "auth != null && $roomId.matches(/^[A-Z0-9]{6,12}$/)",
+        "players": {
+          "$playerId": {
+            ".write": "auth != null && auth.uid === $playerId",
+            ".validate": "newData.hasChildren(['uid','name','points','roundCorrect','roundTotal'])"
+          }
+        }
+      }
+    }
+  }
+}
