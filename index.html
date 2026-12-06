@@ -1,8 +1,13 @@
-<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>قاموس 500 كلمة إنجليزية</title><link rel="stylesheet" href="styles.css"></head><body>
-<header><h1>📘 قاموس 500 كلمة إنجليزية</h1><button id="th">🌓</button></header>
-<main><div class="box stats"><div><b id="s1">0</b><span>كل الكلمات</span></div><div><b id="s2">0</b><span>تعلمتها</span></div><div><b id="s3">0</b><span>مستحقة اليوم</span></div></div>
-<nav><button id="t1" class="p">🧠 ذاكر اليوم</button><button id="t2">📚 الكلمات</button></nav>
-<section id="study"></section>
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#6658df"><title>ألف كلمة - تحدي الأبطال</title><link rel="stylesheet" href="styles.css"></head><body>
+<header><h1>🏆 ألف كلمة — تحدي الأبطال</h1><button id="th" aria-label="تغيير المظهر">🌓</button></header>
+<main>
+<div class="hero box"><h2>كل يوم 20 كلمة… وكل يوم بطل جديد! 🎯</h2><p>ذاكر، اختبر نفسك، واجمع النقاط. خلّينا نشوف مين هيبقى بطل الألف كلمة!</p></div>
+<div class="box playerbar"><label for="player">اللاعب الحالي</label><select id="player"><option>جهاد</option><option>عبدالله</option></select><input id="newPlayer" placeholder="اسم لاعب جديد"><button id="addPlayer">+ إضافة</button></div>
+<div class="stats box"><div><b id="s1">1000</b><span>كل الكلمات</span></div><div><b id="s2">0</b><span>اتجاوبت صح</span></div><div><b id="s3">0</b><span>نقاطك</span></div></div>
+<nav><button id="t1" class="p">🗓️ الأقسام</button><button id="t2">🏅 لوحة الأبطال</button><button id="t3">📚 كل الكلمات</button></nav>
+<section id="days"><div class="section-grid" id="sectionGrid"></div></section>
+<section id="study" hidden></section>
+<section id="board" hidden><div class="box"><h2>🏆 لوحة الأبطال</h2><p class="note">النقاط محفوظة على نفس الجهاز والمتصفح.</p><div id="leaderboard"></div></div></section>
 <section id="list" hidden><div class="box tools"><input id="q" placeholder="ابحث بالإنجليزية أو العربية"><select id="tp"></select></div><div id="ls" class="grid"></div></section>
-<p class="note">500 كلمة مع معاني وشروحات بالمصري وأمثلة تعليمية. النطق يعتمد على الأصوات المتاحة في جهازك، وقد تختلف اللهجة حسب المتصفح.</p></main>
-<script src="app.js"></script></body></html>
+<p class="note">النطق يعمل مجانًا من المتصفح، وقد تختلف الأصوات واللهجة حسب الجهاز. الجوائز هنا رمزية داخل اللعبة فقط، ولا يوجد دفع أو تحويل أموال أو شحن فعلي.</p>
+</main><script src="app.js"></script></body></html>
